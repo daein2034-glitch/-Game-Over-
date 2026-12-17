@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fox Runner</title>
+<meta name="claude:search" content="เกมวิ่งไม่รู้จบ 3 มิติสไตล์ Low-poly สีสดใส เล่นเป็นหมาจิ้งจอกสีส้มวิ่งบนทางลายตารางสีน้ำตาล สลับ 3 เลน กระโดด เก็บเหรียญทอง และหลบแท่นหนามแหลม ควบคุมด้วยคีย์บอร์ดหรือปัดหน้าจอบนมือถือ">
+<style>
+:root{--card:rgba(255,255,255,.95);--ink:#3b2a1a;--accent:#ff8a2b;--sky:#8fd3ff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--card:rgba(40,31,25,.95);--ink:#fff1e0}}
+:root[data-theme="dark"]{--card:rgba(40,31,25,.95);--ink:#fff1e0}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--sky);touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans Thai",sans-serif}
+#app{position:relative;width:100%;height:100%}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+[hidden]{display:none!important}
+#hud{position:absolute;inset:12px 16px auto;display:flex;justify-content:space-between;color:#fff;font-size:clamp(22px,5vw,34px);font-weight:800;text-shadow:0 3px 0 rgba(0,0,0,.28);pointer-events:none}
+.ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.16);padding:16px}
+.card{background:var(--card);color:var(--ink);border-radius:28px;padding:26px 30px;text-align:center;max-width:380px;width:100%;box-sizing:border-box;box-shadow:0 10px 0 rgba(0,0,0,.18)}
+h1{margin:0 0 8px;font-size:clamp(30px,8vw,40px)}
+p{margin:6px 0;font-size:18px}
+small{display:block;margin-top:14px;font-size:13px;line-height:1.6;opacity:.8}
+button{margin-top:16px;border:0;border-radius:999px;padding:14px 44px;font-size:26px;font-weight:800;background:var(--accent);color:#fff;box-shadow:0 6px 0 #c9631a;cursor:pointer}
+button:active{transform:translateY(3px);box-shadow:0 3px 0 #c9631a}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="c"></canvas>
+  <div id="hud" hidden><span id="hc">🪙 0</span><span id="hd">0 m</span></div>
+  <div class="ov" id="menu"><div class="card">
+    <h1>🦊 Fox Runner</h1>
+    <p>สลับเลน กระโดด เก็บเหรียญ หลบแท่นหนาม!</p>
+    <button id="play">Play</button>
+    <small>คีย์บอร์ด: ← → / A D เปลี่ยนเลน · ↑ / W / Space กระโดด<br>มือถือ: ปัดซ้าย/ขวาเปลี่ยนเลน · ปัดขึ้นเพื่อกระโดด</small>
+  </div></div>
+  <div class="ov" id="over" hidden><div class="card">
+    <h1>Game Over</h1>
+    <p>🪙 เหรียญ <b id="oc">0</b></p>
+    <p>🏃 ระยะทาง <b id="od">0</b> m</p>
+    <button id="again">Play Again</button>
+  </div></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), app=$('app');
+const R=new THREE.WebGLRenderer({canvas:$('c'),antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));
+const S=new THREE.Scene();
+S.background=new THREE.Color(0x8fd3ff);
+S.fog=new THREE.Fog(0x8fd3ff,35,100);
+const cam=new THREE.PerspectiveCamera(60,1,.5,150);
+S.add(new THREE.HemisphereLight(0xffffff,0x88aa66,.95));
+const sun=new THREE.DirectionalLight(0xffffff,.75); sun.position.set(5,12,6); S.add(sun);
+
+const M=c=>new THREE.MeshPhongMaterial({color:c,flatShading:true,shininess:0});
+const Bx=(w,h,d,c)=>new THREE.Mesh(new THREE.BoxGeometry(w,h,d),M(c));
+const put=(m,x,y,z,p)=>{m.position.set(x,y,z);p.add(m);return m};
+
+const LX=[-2,0,2], L=12, N=10;
+let state='menu',speed=6,coins=0,dist=0,lane=1,px=0,py=0,vy=0,jumping=false,safe=1,t=0,ph=0,cz=7,cy=4.2;
+
+/* ---------- Fox ---------- */
+const fox=new THREE.Group(); S.add(fox);
+const OR=0xff8a2b, WH=0xfff4e6, DK=0x3a2418;
+put(Bx(.9,.8,1.3,OR),0,.95,0,fox);
+put(Bx(.85,.7,.75,OR),0,1.55,-.8,fox);
+put(Bx(.45,.3,.4,WH),0,1.4,-1.3,fox);
+put(Bx(.14,.12,.1,DK),0,1.5,-1.52,fox);
+[-1,1].forEach(s=>{
+  put(Bx(.1,.12,.06,DK),s*.22,1.72,-1.19,fox);
+  put(new THREE.Mesh(new THREE.ConeGeometry(.22,.55,4),M(OR)),s*.28,2.15,-.75,fox);
+});
+const tail=new THREE.Group(); tail.position.set(0,1,.65); fox.add(tail);
+put(new THREE.Mesh(new THREE.ConeGeometry(.3,1,5),M(OR)),0,.27,.42,tail).rotation.x=1;
+put(new THREE.Mesh(new THREE.ConeGeometry(.2,.4,5),M(WH)),0,.46,.71,tail).rotation.x=1;
+const legs=[[-1,-1,0],[1,1,0],[1,-1,Math.PI],[-1,1,Math.PI]].map(([sx,sz,p])=>{
+  const g=new THREE.Group(); g.position.set(sx*.28,.6,sz*.45); fox.add(g);
+  put(Bx(.22,.6,.22,DK),0,-.3,0,g); g.userData={p,front:sz<0}; return g;
+});
+const blob=new THREE.Mesh(new THREE.CircleGeometry(.7,16),new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:.25}));
+blob.rotation.x=-Math.PI/2; S.add(blob);
+
+/* ---------- World segments (pooled & recycled) ---------- */
+function checker(){
+  const c=document.createElement('canvas'); c.width=c.height=128;
+  const x=c.getContext('2d');
+  x.fillStyle='#b9793c'; x.fillRect(0,0,128,128);
+  x.fillStyle='#9a5f2b'; x.fillRect(0,0,64,64); x.fillRect(64,64,64,64);
+  const tx=new THREE.CanvasTexture(c); tx.wrapS=tx.wrapT=THREE.RepeatWrapping; tx.repeat.set(1.5,3); return tx;
+}
+const grassM=new THREE.MeshLambertMaterial({color:0x7ed957});
+const trackM=new THREE.MeshLambertMaterial({map:checker()});
+const curbM=new THREE.MeshLambertMaterial({color:0xffe3a3});
+const grassG=new THREE.PlaneGeometry(80,L), trackG=new THREE.PlaneGeometry(6,L), curbG=new THREE.BoxGeometry(.25,.3,L);
+const tg=[new THREE.CylinderGeometry(.25,.3,1.2,5),new THREE.ConeGeometry(1.3,2.2,6),new THREE.ConeGeometry(1,1.8,6)];
+const tm=[M(0x8b5a2b),M(0x3fbf5a),M(0x55d672)];
+const baseG=new THREE.BoxGeometry(1.5,.35,1.5), spikeG=new THREE.ConeGeometry(.3,.7,4);
+const baseM=M(0x6b6b7b), spikeM=M(0xff5a5a);
+const coinG=new THREE.CylinderGeometry(.4,.4,.12,12);
+const coinM=new THREE.MeshPhongMaterial({color:0xffd23f,emissive:0x6b4a00,flatShading:true});
+
+function mkTree(){
+  const g=new THREE.Group();
+  [[0,.6],[1,2],[2,3.1]].forEach(([i,y])=>{const m=new THREE.Mesh(tg[i],tm[i]); m.position.y=y; g.add(m);});
+  return g;
+}
+function mkObs(){
+  const g=new THREE.Group();
+  put(new THREE.Mesh(baseG,baseM),0,.175,0,g);
+  [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([a,b])=>put(new THREE.Mesh(spikeG,spikeM),a*.35,.7,b*.35,g));
+  return g;
+}
+function mkCoin(){
+  const g=new THREE.Group(), m=new THREE.Mesh(coinG,coinM); m.rotation.x=Math.PI/2; g.add(m); return g;
+}
+function mkSeg(){
+  const g=new THREE.Group(), s={g,trees:[],obs:[],coins:[]};
+  const gr=new THREE.Mesh(grassG,grassM); gr.rotation.x=-Math.PI/2; g.add(gr);
+  const tr=new THREE.Mesh(trackG,trackM); tr.rotation.x=-Math.PI/2; tr.position.y=.02; g.add(tr);
+  [-3.1,3.1].forEach(x=>put(new THREE.Mesh(curbG,curbM),x,.12,0,g));
+  for(let i=0;i<6;i++){const o=mkTree(); g.add(o); s.trees.push(o);}
+  for(let i=0;i<2;i++){const o=mkObs(); o.visible=false; g.add(o); s.obs.push(o);}
+  for(let i=0;i<6;i++){const o=mkCoin(); o.visible=false; g.add(o); s.coins.push(o);}
+  S.add(g); return s;
+}
+const segs=Array.from({length:N},mkSeg);
+
+function fill(s,empty){
+  s.trees.forEach((tr,i)=>{
+    const side=i%2?1:-1, k=.8+Math.random()*.7;
+    tr.position.set(side*(4.8+Math.random()*9),0,(Math.random()-.5)*L);
+    tr.scale.set(k,k*(.9+Math.random()*.4),k); tr.rotation.y=Math.random()*6;
+  });
+  s.obs.forEach(o=>o.visible=false); s.coins.forEach(c=>c.visible=false);
+  if(empty) return;
+  const rz=Math.random()<.5?3:-3;
+  if(Math.random()<.75){
+    safe=Math.max(0,Math.min(2,safe+Math.floor(Math.random()*3)-1));   // always leaves a reachable free lane
+    const ls=[0,1,2].filter(l=>l!==safe).sort(()=>Math.random()-.5);
+    for(let i=0;i<(Math.random()<.5?1:2);i++){s.obs[i].visible=true; s.obs[i].position.set(LX[ls[i]],0,rz);}
+  }
+  if(Math.random()<.85) s.coins.forEach((c,i)=>{c.visible=true; c.position.set(LX[safe],1,-rz+(i-2.5)*1.1);});
+}
+
+/* clouds */
+const cm=new THREE.MeshLambertMaterial({color:0xffffff,fog:false}), clouds=[];
+for(let i=0;i<7;i++){
+  const g=new THREE.Group();
+  put(new THREE.Mesh(new THREE.BoxGeometry(5,1.4,2.5),cm),0,0,0,g);
+  put(new THREE.Mesh(new THREE.BoxGeometry(3,1.4,2),cm),1.4,.9,0,g);
+  g.position.set((Math.random()-.5)*80,14+Math.random()*8,-20-Math.random()*90);
+  S.add(g); clouds.push(g);
+}
+
+/* ---------- Game flow ---------- */
+function reset(empty){
+  coins=dist=0; speed=12; lane=1; px=0; py=vy=0; jumping=false; safe=1;
+  fox.rotation.set(0,0,0);
+  segs.forEach((s,i)=>{s.g.position.z=6-i*L; fill(s,empty||i<3);});
+}
+function start(){
+  document.activeElement&&document.activeElement.blur();
+  reset(false); state='play';
+  $('menu').hidden=$('over').hidden=true; $('hud').hidden=false;
+}
+function die(){
+  state='over'; fox.rotation.z=1.4; fox.position.y=.4;
+  $('oc').textContent=coins; $('od').textContent=Math.floor(dist);
+  $('over').hidden=false;
+}
+$('play').onclick=start; $('again').onclick=start;
+
+/* ---------- Input ---------- */
+const left=()=>{if(state==='play')lane=Math.max(0,lane-1)};
+const right=()=>{if(state==='play')lane=Math.min(2,lane+1)};
+const jump=()=>{if(state==='play'&&!jumping){jumping=true;vy=12.5}};
+addEventListener('keydown',e=>{
+  const k=e.code;
+  if(k==='ArrowLeft'||k==='KeyA')left();
+  else if(k==='ArrowRight'||k==='KeyD')right();
+  else if(k==='ArrowUp'||k==='KeyW'||k==='Space')jump();
+  else return;
+  e.preventDefault();
+});
+let sx=0,sy=0,sw=false;
+app.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY;sw=true});
+app.addEventListener('pointermove',e=>{
+  if(!sw)return;
+  const dx=e.clientX-sx, dy=e.clientY-sy;
+  if(Math.max(Math.abs(dx),Math.abs(dy))<28)return;
+  if(Math.abs(dx)>Math.abs(dy)) dx<0?left():right(); else if(dy<0) jump();
+  sx=e.clientX; sy=e.clientY;
+});
+addEventListener('pointerup',()=>sw=false);
+addEventListener('pointercancel',()=>sw=false);
+document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+
+/* ---------- Resize ---------- */
+function rs(){
+  const w=app.clientWidth,h=app.clientHeight,a=w/h;
+  R.setSize(w,h,false); cam.aspect=a;
+  cam.fov=a<1.3?Math.min(90,2*Math.atan(.7/a)*180/Math.PI):60;
+  cz=7+(a<1?(1-a)*6:0); cy=4.2+(a<1?(1-a)*2.5:0);
+  cam.updateProjectionMatrix();
+}
+addEventListener('resize',rs);
+
+/* ---------- Main loop ---------- */
+let last=performance.now(), lastD=-1, lastC=-1;
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt=Math.min((now-last)/1000,.05); last=now; t+=dt;
+  if(state==='play'){speed=Math.min(30,speed+dt*.4); dist+=speed*dt;}
+  const sp=state==='over'?0:state==='menu'?6:speed;
+
+  segs.forEach(s=>{
+    s.g.position.z+=sp*dt;
+    if(s.g.position.z>14){s.g.position.z-=N*L; fill(s,state!=='play');}
+    s.coins.forEach(c=>c.rotation.y+=dt*3);
+  });
+  clouds.forEach(c=>{c.position.z+=sp*.15*dt; if(c.position.z>10)c.position.z=-110;});
+
+  if(state!=='over'){
+    px+=(LX[lane]-px)*Math.min(1,dt*14);
+    if(jumping){vy-=34*dt; py+=vy*dt; if(py<=0){py=0;vy=0;jumping=false;}}
+    ph+=dt*(6+sp*.7);
+    fox.position.set(px,py+(jumping?0:Math.abs(Math.sin(ph))*.1),0);
+    fox.rotation.z=(px-LX[lane])*.25;
+    fox.rotation.x=jumping?-vy*.02:0;
+    legs.forEach(g=>g.rotation.x=jumping?(g.userData.front?.8:-.8):Math.sin(ph+g.userData.p)*.9);
+    tail.rotation.y=Math.sin(ph*.5)*.35;
+    blob.position.set(px,.04,0); blob.scale.setScalar(Math.max(.4,1-py*.2));
+  }
+
+  if(state==='play'){
+    let hit=false;
+    for(const s of segs){
+      const z=s.g.position.z; if(z<-8||z>8)continue;
+      for(const o of s.obs)
+        if(o.visible&&Math.abs(z+o.position.z)<.95&&Math.abs(o.position.x-px)<.85&&py<.8)hit=true;
+      for(const c of s.coins)
+        if(c.visible&&Math.abs(z+c.position.z)<.9&&Math.abs(c.position.x-px)<.8&&Math.abs(1-(py+1))<1.1){c.visible=false;coins++;}
+    }
+    if(hit)die();
+    const d=Math.floor(dist);
+    if(d!==lastD){lastD=d;$('hd').textContent=d+' m';}
+    if(coins!==lastC){lastC=coins;$('hc').textContent='🪙 '+coins;}
+  }
+
+  cam.position.set(px*.5,cy,cz); cam.lookAt(px*.3,1.2,-6);
+  R.render(S,cam);
+}
+reset(true); rs(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
